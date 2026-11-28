@@ -324,6 +324,17 @@ Our thread that prepares works 4-5 ms less a frame, the frame 1.6-3 ms shorter i
 
 The purge delay changes neither the frame nor the private memory (a little less of it in memory). Pooled over every run of the two builds with the title-time line (process heap: `tc-on-a`, `-b`, `ws-off-a`, `-b`, `mi-off-a`, `-b`; mimalloc: `mi-on-a`, `-b`, `pd-off-a`, `-b`), medians: frame 74.6 against 75.2 ms, fps 13.4 against 13.3; our thread that prepares works 68.7 against 63.9 ms, and stands waiting 6.6 against 10.5 ms, of it 5.2 against 8.6 ms for lists being translated; private memory 20.8 against 22.1 GB. What mimalloc saves on our thread goes into waiting for the list translators: the frame stays as it was, and the process holds about 1.4 GB more. Not merged; worth trying again once the translators are faster.
 
+## Views kept across the recordings of a frame (branch `views-kept`, on `allocator`, 2026-11-28)
+
+A thread that translates lists kept the views it made for one recording only (`ListViews`). Here it keeps them for the frame: a later recording takes one again if the record still names that view and `made_from` finds the same host resource, base level, levels arrived and first level shown (textures), or the same host copy and offset (buffers), looked up as `make_twinned` looks them up; else it is made again in its slot. A slot's resource reference is taken only when the slot changes. Diagnostics: one in 64 views taken is made again in two scratch slots and compared byte by byte. Same save copy, two builds alternated (`target\ab\mi` = `allocator`, `target\ab\views`), `VICTORY_TITLE_TIME=1`, captures on in all four runs:
+
+| | fps | Frame | Our thread working / standing | Of it at lists being translated | Translation per call / a frame |
+|---|---|---|---|---|---|
+| mimalloc (`vk-off-a`, `-b`) | 12.4, 12.5 | 80.5, 80.3 ms | 70.9 / 8.0, 74.3 / 7.2 ms | 6.0, 5.6 ms | 5.59, 5.52 µs / 294, 299 ms |
+| + views kept (`vk-on-a`, `-b`) | 12.2, 12.5 | 82.2, 79.8 ms | 70.4 / 11.3, 68.7 / 9.1 ms | 9.2, 7.3 ms | 5.67, 5.66 µs / 306, 295 ms |
+
+No gain: about 26,000 views a frame are still made and only about 4,000 (14%) taken from an earlier recording of the frame, and the looks before taking one cost about what they save (translation per call slightly up). And the check could not vouch for what was taken: every one of 271,152 views made again to compare differed byte by byte from the one taken, though no look before taking it found anything changed. Either the driver does not make the same bytes for the same view twice (then such a check cannot work on it), or the views taken were not the ones the host makes now; nothing here tells which. No broken frame in the captures (no black frame in the world, magenta at most 0.06%). Not merged.
+
 ## Next steps
 
 1. Frame rate: at 1080p output our thread that prepares submissions sets the frame (66-69 ms working of 74-78, the title waits ~22 ms in Present for it, above), then the list translators (4.5 ms a frame of waiting for them since their locks were fixed); at native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget). Next: what is left contended on the translators (`HostHeap::dynamic`, `retire_resource`, `HostHeap::make_listed` at 16% of their samples) and, on our thread that prepares, the refreshes (17-24 ms).
