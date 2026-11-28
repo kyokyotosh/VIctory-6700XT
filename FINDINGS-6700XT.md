@@ -304,9 +304,21 @@ The changes: `texture_at` (and the three other readers of its map) read under th
 
 About 0.5 fps and 2.5 ms a frame: the wait for translated lists halves, the title waits less in Present, the card is busier. Our thread that prepares works about as much as before and is again what the frame waits for. The device kept in all four runs.
 
+## What is left after the translators' locks (branch `translator-locks`, 2026-11-28)
+
+**Profiles.** WPR's `CPU` profile records a stack at every context switch and every thread made ready; with it a thread wake (`KeAlertThreadByThreadIdEx`) came out as 27% of the translators' samples and 69% of our thread that prepares. A profile of processor samples alone (`xperf -on PROC_THREAD+LOADER+PROFILE -stackwalk Profile`, 1 kHz, `target\prof\samp.etl`) shows wakes at about 1%: the first kind inflates every wake. Lock waits it shows are real (the `texture_at` fix above measured), the cost of wakes is not.
+
+**Keeping the helper threads awake** (`VICTORY_WIDE_SPIN=200`: the four threads of `shadow::wide` spin 200 µs for more work before they sleep), same save copy, two runs a side: off 13.4 and 13.4 fps (74.5, 74.9 ms), on 13.1 and 13.2 (76.2, 75.8 ms); the refreshes the same (23.1, 23.9 against 22.9, 23.2 ms), the wait for translated lists longer (spinning threads take cores from the translators). Off, as it was.
+
+**The sampling profile, 20 s in the street** (the merged build):
+- The four translators are busy all the time (80,320 samples in 20 s at 1 kHz on four threads). Locks are small now: `HostHeap::dynamic` 1.4%, `texture_at` 1.7%, `retire_resource` 1.1%. The work is the draws' tables: `HostHeap::make_listed` 28% (making views: `make_twinned` 9%, `CreateShaderResourceView` 6.5%, `CopyDescriptorsSimple` 5.8%), `HostHeap::keep` 6.5%, `view_at` 4%; the heap allocator about 6%; `QueryPerformanceCounter` (timing) 2.6%.
+- Our thread that prepares (16,482 samples, 82% of 20 s): the jobs of `shadow::wide` it runs itself 42% (refreshes and snapshots: copies, `MoveSmall4` 13% and the guarded copy `victory_safe_copy_at` 10%), the title's bytes under flights' writes (`stale_under_flights` / `merge_under_writes`) 8%, the write watch (`GetWriteWatch`) 7%, the heap allocator about 12% (`RtlAllocateHeap`, `RtlReAllocateHeap`, `RtlFreeHeap`, with the diagnostics build's counting wrapper), texture refreshes 6.5%.
+
+So past the lock fixes both walls are work, not waiting: copying title memory on our thread that prepares, and making views on the translators. A view made in one recording is made again in the next (`ListViews` is cleared per recording, since a texture's host copy may change between them), and the heap allocator is the process heap. Changing either needs more than a lock.
+
 ## Next steps
 
-1. Frame rate: at 1080p output our thread that prepares submissions sets the frame (66-69 ms working of 74-78, the title waits ~22 ms in Present for it, above), then the list translators (4.5 ms a frame of waiting for them since their locks were fixed); at native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget). Next: what is left contended on the translators (`HostHeap::dynamic`, `retire_resource`, `HostHeap::make_listed` at 16% of their samples) and, on our thread that prepares, the refreshes (17-24 ms).
+1. Frame rate: at 1080p output our thread that prepares submissions sets the frame (66-69 ms working of 74-78, the title waits ~22 ms in Present for it, above), then the list translators (4.5 ms a frame of waiting for them; all four busy all the time); at native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget). What is left is work (above): views made again per recording on the translators (28% of their time), and on our thread the copies of refreshes and snapshots and the process heap (12%).
 2. The card's memory runs slightly over the cut budget late in runs (10,077 / 9,997 MB); keep an eye on the GPU time if it creeps up.
 3. Fix the id 646 / id 538 validation errors separately.
 
