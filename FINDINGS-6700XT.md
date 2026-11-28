@@ -304,6 +304,17 @@ The changes: `texture_at` (and the three other readers of its map) read under th
 
 About 0.5 fps and 2.5 ms a frame: the wait for translated lists halves, the title waits less in Present, the card is busier. Our thread that prepares works about as much as before and is again what the frame waits for. The device kept in all four runs.
 
+## mimalloc as the process's allocator (branch `allocator`, 2026-11-28)
+
+A profile of processor samples alone (20 s in the street, `target\prof\samp.etl`) had our thread that prepares submissions about 12% in the Windows process heap (`RtlAllocateHeap`, `RtlReAllocateHeap`, `RtlFreeHeap`). mimalloc 0.1.52 (MIT, C built by the platform compiler) is now the process's allocator: `crate::HEAP` without diagnostics, and inside the diagnostics build's counting wrapper (`copystat`). Address space: the title's allocations are ranges Windows picks in (under 4 GB with the 32-bit flag, else 4 GB to 1 TB, `xmem.rs` `address_range`), and its fixed addresses lie in ranges it reserved; mimalloc reserves its arenas from 2 TB up. Same save copy, two builds alternated (`target\ab\base2` = `main`, `target\ab\mi`), `VICTORY_TITLE_TIME=1`:
+
+| | fps | Frame | Our thread working / standing | Of it at lists being translated | The title in Present | Process private (in memory) at the end |
+|---|---|---|---|---|---|---|
+| process heap (`mi-off-a`, `-b`) | 13.4, 12.8 | 74.5, 78.1 ms | 66.7 / 7.2, 68.8 / 9.0 ms | 5.8, 7.3 ms | 22.9, 26.5 ms | 21,780 (18,771), 21,728 (19,053) MB |
+| mimalloc (`mi-on-a`, `-b`) | 13.7, 13.3 | 72.9, 75.1 ms | 62.4 / 8.2, 63.3 / 11.6 ms | 6.4, 9.5 ms | 19.9, 21.8 ms | 23,576 (20,121), 22,909 (19,612) MB |
+
+Our thread that prepares works 4-5 ms less a frame, the frame is 1.6-3 ms shorter (+0.3 to +0.5 fps), the device kept in all four runs. Part of what the thread saves goes into waiting for the list translators, which now come close behind it. The cost: about 1.2-1.8 GB more private memory (0.6-1.3 GB more of it in memory), mimalloc keeping freed memory for reuse; with 32 GB the PC kept 3.0-3.3 GB free (3.6-3.7 before) and about 1 GB left to commit in both. All of victory-gpu's library tests pass with it (386).
+
 ## Next steps
 
 1. Frame rate: at 1080p output our thread that prepares submissions sets the frame (66-69 ms working of 74-78, the title waits ~22 ms in Present for it, above), then the list translators (4.5 ms a frame of waiting for them since their locks were fixed); at native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget). Next: what is left contended on the translators (`HostHeap::dynamic`, `retire_resource`, `HostHeap::make_listed` at 16% of their samples) and, on our thread that prepares, the refreshes (17-24 ms).
