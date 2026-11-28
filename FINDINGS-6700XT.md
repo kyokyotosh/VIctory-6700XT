@@ -313,7 +313,16 @@ A profile of processor samples alone (20 s in the street, `target\prof\samp.etl`
 | process heap (`mi-off-a`, `-b`) | 13.4, 12.8 | 74.5, 78.1 ms | 66.7 / 7.2, 68.8 / 9.0 ms | 5.8, 7.3 ms | 22.9, 26.5 ms | 21,780 (18,771), 21,728 (19,053) MB |
 | mimalloc (`mi-on-a`, `-b`) | 13.7, 13.3 | 72.9, 75.1 ms | 62.4 / 8.2, 63.3 / 11.6 ms | 6.4, 9.5 ms | 19.9, 21.8 ms | 23,576 (20,121), 22,909 (19,612) MB |
 
-Our thread that prepares works 4-5 ms less a frame, the frame is 1.6-3 ms shorter (+0.3 to +0.5 fps), the device kept in all four runs. Part of what the thread saves goes into waiting for the list translators, which now come close behind it. The cost: about 1.2-1.8 GB more private memory (0.6-1.3 GB more of it in memory), mimalloc keeping freed memory for reuse; with 32 GB the PC kept 3.0-3.3 GB free (3.6-3.7 before) and about 1 GB left to commit in both. All of victory-gpu's library tests pass with it (386).
+Our thread that prepares works 4-5 ms less a frame, the frame 1.6-3 ms shorter in this pair of pairs (+0.3 to +0.5 fps), the device kept in all four runs. Part of what the thread saves goes into waiting for the list translators, which now come close behind it. The cost: about 1.2-1.8 GB more private memory (0.6-1.3 GB more of it in memory); with 32 GB the PC kept 3.0-3.3 GB free (3.6-3.7 before) and about 1 GB left to commit in both. All of victory-gpu's library tests pass with it (386).
+
+**It does not hold for the frame.** Four more runs of the same build (`pd-off-a`, `-b`: mimalloc as it comes; `pd-on-a`, `-b`: `MIMALLOC_PURGE_DELAY=0`, freed memory given back at once):
+
+| | fps | Frame | Our thread working / standing | Private (in memory), median | PC free |
+|---|---|---|---|---|---|
+| mimalloc (`pd-off-a`, `-b`) | 13.3, 12.9 | 75.3, 77.7 ms | 64.5 / 9.7, 67.4 / 11.2 ms | 22,174 (19,210), 22,501 (19,518) MB | 3.5, 4.0 GB |
+| purge delay 0 (`pd-on-a`, `-b`) | 13.4, 12.6 | 74.6, 79.1 ms | 63.8 / 10.0, 66.6 / 13.4 ms | 22,270 (18,976), 22,375 (19,110) MB | 4.6, 4.4 GB |
+
+The purge delay changes neither the frame nor the private memory (a little less of it in memory). Pooled over every run of the two builds with the title-time line (process heap: `tc-on-a`, `-b`, `ws-off-a`, `-b`, `mi-off-a`, `-b`; mimalloc: `mi-on-a`, `-b`, `pd-off-a`, `-b`), medians: frame 74.6 against 75.2 ms, fps 13.4 against 13.3; our thread that prepares works 68.7 against 63.9 ms, and stands waiting 6.6 against 10.5 ms, of it 5.2 against 8.6 ms for lists being translated; private memory 20.8 against 22.1 GB. What mimalloc saves on our thread goes into waiting for the list translators: the frame stays as it was, and the process holds about 1.4 GB more. Not merged; worth trying again once the translators are faster.
 
 ## Next steps
 
