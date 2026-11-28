@@ -15,6 +15,13 @@
 //! share, [`console`] which console model the title sees. Planned:
 //! `present` (swap chain).
 
+/// The process's allocator: mimalloc, not the Windows process heap, in
+/// which our thread that prepares submissions spent ~12% of its time
+/// (profile prof-samp). With diagnostics `copystat` counts its blocks.
+#[cfg(all(windows, not(feature = "diagnostics")))]
+#[global_allocator]
+static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[cfg(windows)]
 mod ambient;
 #[cfg(windows)]
