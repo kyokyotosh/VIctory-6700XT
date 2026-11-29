@@ -4215,7 +4215,7 @@ impl State {
         // host copies are kept alive by the list, and the signature is cached.
         unsafe {
             list.list.ExecuteIndirect(
-                &signature,
+                signature,
                 max,
                 &bounded,
                 at,
@@ -4293,14 +4293,28 @@ mod thread_tests {
 
 /// The host command signature for one argument of `kind` with records
 /// `stride` bytes apart (no root arguments, so no root signature), made
-/// once.
-fn host_signature(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
-    static MADE: std::sync::Mutex<Vec<((u32, u32), ID3D12CommandSignature)>> =
-        std::sync::Mutex::new(Vec::new());
-    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, s)) = made.iter().find(|(k, _)| *k == (kind, stride)) {
-        return Some(s.clone());
+/// once and kept for the run in a slot of its own: found without a lock or
+/// an AddRef (after trustno1-coder/VIctory-NVIDIA 0a68f4ac, which took a
+/// global lock and a clone at every indirect execution).
+fn host_signature(kind: u32, stride: u32) -> Option<&'static ID3D12CommandSignature> {
+    /// More than the title's kinds and strides of indirect arguments.
+    const SLOTS: usize = 64;
+    static MADE: [std::sync::OnceLock<((u32, u32), ID3D12CommandSignature)>; SLOTS] =
+        [const { std::sync::OnceLock::new() }; SLOTS];
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let key = (kind, stride);
+    let find = || MADE.iter().map_while(std::sync::OnceLock::get).find_map(|(k, s)| (*k == key).then_some(s));
+    if let Some(signature) = find() {
+        return Some(signature);
     }
+    let _making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(signature) = find() {
+        return Some(signature);
+    }
+    let Some(free) = MADE.iter().find(|s| s.get().is_none()) else {
+        once!(kind, stride, "no room for another host command signature");
+        return None;
+    };
     let argument = D3D12_INDIRECT_ARGUMENT_DESC {
         Type: D3D12_INDIRECT_ARGUMENT_TYPE(kind as i32),
         ..Default::default()
@@ -4325,8 +4339,8 @@ fn host_signature(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
         return None;
     }
     let signature = signature?;
-    made.push(((kind, stride), signature.clone()));
-    Some(signature)
+    // Slots fill in order under the lock, so readers stop at the first empty.
+    Some(&free.get_or_init(|| (key, signature)).1)
 }
 
 /// Gets what a shader reads or writes through a view ready: buffer data
